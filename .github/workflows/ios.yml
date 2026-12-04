@@ -1,0 +1,82 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sélection de la version d'Xcode la plus récente
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -n 1)
+          echo "Xcode choisi : $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          swift --version
+
+      - name: Tests du moteur (PlanCore)
+        working-directory: Packages/PlanCore
+        run: swift test
+
+      - name: Tests de l'application (simulateur)
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          ios=[(k,v) for k,v in d.items() if "iOS" in k]
+          ios.sort(key=lambda kv: [int(x) for x in kv[0].split("iOS-")[-1].split("-")])
+          for k,v in reversed(ios):
+              phones=[x for x in v if x["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          echo "Simulateur : $UDID"
+          xcodebuild test \
+            -project Amenagement.xcodeproj \
+            -scheme Amenagement \
+            -destination "id=$UDID" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO | tee build-test.log | grep -E "error:|warning: .*Amenagement/|Test Case .* (passed|failed)|TEST (SUCCEEDED|FAILED)|\*\* " || true
+          grep -q "TEST SUCCEEDED" build-test.log
+
+      - name: Archive Release non signée et IPA
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project Amenagement.xcodeproj \
+            -scheme Amenagement \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/Amenagement.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tee build-archive.log | grep -E "error:|\*\* " || true
+          test -d build/Amenagement.xcarchive/Products/Applications/Amenagement.app
+          mkdir -p build/ipa/Payload
+          cp -R build/Amenagement.xcarchive/Products/Applications/Amenagement.app build/ipa/Payload/
+          cd build/ipa && zip -qry Amenagement-unsigned.ipa Payload && ls -la
+
+      - name: Publication de l'IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Amenagement-unsigned-ipa
+          path: build/ipa/Amenagement-unsigned.ipa
+
+      - name: Journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build-test.log
+            build-archive.log

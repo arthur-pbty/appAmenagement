@@ -1,0 +1,21 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.moved-aside
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/PlanCore/.build/
+Packages/PlanCore/.swiftpm/
+# Signature : ne jamais versionner certificats, profils ou clés
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+.env
+# Divers
+.DS_Store

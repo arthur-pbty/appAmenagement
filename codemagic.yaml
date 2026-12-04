@@ -1,0 +1,195 @@
+# Configuration Codemagic — application iOS native « Aménagement »
+# Documentation : https://docs.codemagic.io/yaml-quick-start/building-a-native-ios-app/
+#
+# Trois workflows :
+#   1. ios-ci       : compilation + tests, SANS signature (aucun compte Apple requis).
+#   2. ios-adhoc    : IPA signé « Ad Hoc » à installer sur vos appareils enregistrés.
+#   3. ios-release  : IPA signé « App Store », envoyé sur App Store Connect / TestFlight.
+#
+# Aucun certificat ni clé n'est stocké dans ce dépôt : la signature passe par l'intégration
+# App Store Connect et la gestion des certificats de Codemagic (voir README.md).
+
+definitions:
+  scripts:
+    - &show_environment
+      name: Environnement de build
+      script: |
+        xcodebuild -version
+        swift --version
+        xcrun simctl list devices available | grep -E "iPhone" | head -n 10
+    - &core_tests
+      name: Tests du moteur géométrique (PlanCore)
+      script: |
+        set -eo pipefail
+        mkdir -p "$CM_BUILD_DIR/build/ios/test"
+        cd Packages/PlanCore
+        swift test --parallel --xunit-output "$CM_BUILD_DIR/build/ios/test/plancore-tests.xml"
+    - &resolve_packages
+      name: Résolution des dépendances Swift Package Manager
+      script: |
+        xcodebuild -resolvePackageDependencies \
+          -project "$XCODE_PROJECT" \
+          -scheme "$XCODE_SCHEME"
+    - &app_tests
+      name: Tests de l'application (simulateur iOS)
+      script: |
+        # Choisit automatiquement un iPhone disponible dans la version d'Xcode installée.
+        DEVICE_NAME=$(xcrun simctl list devices available | grep -oE "iPhone [^(]+" | sed 's/ *$//' | head -n 1)
+        echo "Simulateur utilisé : $DEVICE_NAME"
+        xcode-project run-tests \
+          --project "$XCODE_PROJECT" \
+          --scheme "$XCODE_SCHEME" \
+          --device "$DEVICE_NAME"
+      test_report: build/ios/test/*.xml
+
+workflows:
+
+  # ---------------------------------------------------------------------------
+  # 1. Intégration continue : compile et teste, sans aucune signature.
+  # ---------------------------------------------------------------------------
+  ios-ci:
+    name: iOS — compilation et tests (non signé)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "Amenagement.xcodeproj"
+        XCODE_SCHEME: "Amenagement"
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: "*"
+          include: true
+          source: true
+    scripts:
+      - *show_environment
+      - *core_tests
+      - *resolve_packages
+      - *app_tests
+      - name: Compilation Release pour appareil (sans signature)
+        script: |
+          set -eo pipefail
+          mkdir -p /tmp/xcodebuild_logs
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$CM_BUILD_DIR/build/unsigned/Amenagement.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee /tmp/xcodebuild_logs/unsigned-archive.log
+          # Paquet .ipa NON signé : utile pour vérifier le contenu ou le re-signer ;
+          # il ne peut pas être installé tel quel sur un iPhone.
+          cd "$CM_BUILD_DIR/build/unsigned"
+          mkdir -p Payload
+          cp -R Amenagement.xcarchive/Products/Applications/Amenagement.app Payload/
+          zip -qry Amenagement-unsigned.ipa Payload
+          rm -rf Payload
+    artifacts:
+      - build/unsigned/*.ipa
+      - build/ios/test/*.xml
+      - /tmp/xcodebuild_logs/*.log
+
+  # ---------------------------------------------------------------------------
+  # 2. IPA Ad Hoc : installation sur vos propres appareils (UDID enregistrés).
+  # ---------------------------------------------------------------------------
+  ios-adhoc:
+    name: iOS — IPA Ad Hoc (signé)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      # Nom EXACT de la clé API créée dans Codemagic > Team settings > Team integrations.
+      app_store_connect: codemagic_asc
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: ad_hoc
+        # Doit correspondre à PRODUCT_BUNDLE_IDENTIFIER dans le projet Xcode.
+        bundle_identifier: com.appamenagement.planner
+      vars:
+        XCODE_PROJECT: "Amenagement.xcodeproj"
+        XCODE_SCHEME: "Amenagement"
+    scripts:
+      - *show_environment
+      - *core_tests
+      - *resolve_packages
+      - *app_tests
+      - name: Application des profils de signature
+        script: xcode-project use-profiles
+      - name: Numéro de build
+        script: |
+          cd "$CM_BUILD_DIR"
+          agvtool new-version -all "${BUILD_NUMBER:-1}"
+      - name: Construction de l'IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/test/*.xml
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+
+  # ---------------------------------------------------------------------------
+  # 3. Distribution App Store / TestFlight.
+  # ---------------------------------------------------------------------------
+  ios-release:
+    name: iOS — App Store / TestFlight (signé)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: codemagic_asc
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.appamenagement.planner
+      vars:
+        XCODE_PROJECT: "Amenagement.xcodeproj"
+        XCODE_SCHEME: "Amenagement"
+        # Identifiant numérique de l'app (App Store Connect > App > Informations > Apple ID).
+        APP_STORE_APPLE_ID: "0000000000"
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: "v*"
+          include: true
+    scripts:
+      - *show_environment
+      - *core_tests
+      - *resolve_packages
+      - *app_tests
+      - name: Application des profils de signature
+        script: xcode-project use-profiles
+      - name: Numéro de build (dernier numéro App Store Connect + 1)
+        script: |
+          cd "$CM_BUILD_DIR"
+          LATEST=$(app-store-connect get-latest-app-store-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          case "$LATEST" in ''|*[!0-9]*) LATEST=0 ;; esac
+          NEXT=$(( LATEST + 1 ))
+          if [ -n "$BUILD_NUMBER" ] && [ "$BUILD_NUMBER" -gt "$NEXT" ]; then NEXT=$BUILD_NUMBER; fi
+          echo "Numéro de build : $NEXT"
+          agvtool new-version -all "$NEXT"
+      - name: Construction de l'IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/test/*.xml
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Passez à true pour soumettre automatiquement le build aux testeurs TestFlight.
+        submit_to_testflight: false
+        submit_to_app_store: false

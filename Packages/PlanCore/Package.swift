@@ -1,0 +1,24 @@
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "PlanCore",
+    platforms: [
+        .iOS(.v17),
+        .macOS(.v14)
+    ],
+    products: [
+        .library(name: "PlanCore", targets: ["PlanCore"])
+    ],
+    targets: [
+        .target(
+            name: "PlanCore",
+            path: "Sources/PlanCore"
+        ),
+        .testTarget(
+            name: "PlanCoreTests",
+            dependencies: ["PlanCore"],
+            path: "Tests/PlanCoreTests"
+        )
+    ]
+)
