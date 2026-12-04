@@ -1,4 +1,17 @@
-# Aménagement — plans 2D à l'échelle pour iPhone
+<p align="center"><img src="Amenagement/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" width="120" alt="Icône Aménagement"></p>
+
+<h1 align="center">Aménagement</h1>
+<p align="center"><b>Plans d'intérieur 2D à l'échelle réelle pour iPhone et iPad</b></p>
+
+<p align="center">
+  <a href="https://github.com/arthur-pbty/appAmenagement/actions/workflows/ios.yml"><img src="https://github.com/arthur-pbty/appAmenagement/actions/workflows/ios.yml/badge.svg" alt="Build iOS"></a>
+  <img src="https://img.shields.io/badge/iOS-17%2B-blue" alt="iOS 17+">
+  <img src="https://img.shields.io/badge/Swift-5.9%2B-orange" alt="Swift 5.9+">
+  <img src="https://img.shields.io/badge/SwiftUI-native-informational" alt="SwiftUI">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-green" alt="Licence MIT"></a>
+</p>
+
+> **Télécharger** : l'IPA (non signé) de chaque version est disponible dans les [Releases](https://github.com/arthur-pbty/appAmenagement/releases), et celui de chaque commit dans l'onglet [Actions](https://github.com/arthur-pbty/appAmenagement/actions) (section *Artifacts*). Voir [Installer l'IPA](#installer-lipa-non-signé).
 
 Application iOS native pour reproduire une maison ou un appartement **en plan 2D vu strictement du dessus**, puis y placer des meubles à leurs **dimensions réelles**, comme sur un plan d'architecte.
 
@@ -36,6 +49,7 @@ Aucune dépendance externe : le projet n'utilise que les frameworks Apple et un 
 
 ```
 .
+├── .github/workflows/ios.yml       CI GitHub Actions (tests + IPA non signé)
 ├── Amenagement.xcodeproj/          Projet Xcode (dossiers synchronisés, Xcode 16 ou plus)
 │   └── xcshareddata/xcschemes/     Scheme partagé « Amenagement » (requis par la CI)
 ├── Amenagement/                    Application iOS
@@ -61,7 +75,8 @@ Aucune dépendance externe : le projet n'utilise que les frameworks Apple et un 
 │   └── Tests/PlanCoreTests/        66 tests unitaires
 ├── Config/Info.plist               Clés Info.plist complémentaires (écran de lancement…)
 ├── codemagic.yaml                  Workflows CI/CD
-└── project.yml                     Plan B : régénération du projet avec XcodeGen
+├── project.yml                     Plan B : régénération du projet avec XcodeGen
+└── LICENSE                         Licence MIT
 ```
 
 ## 3. Architecture
@@ -120,7 +135,7 @@ xcodebuild -project Amenagement.xcodeproj -scheme Amenagement \
   -destination 'platform=iOS Simulator,name=iPhone 16' test
 ```
 
-**Si Xcode refuse d'ouvrir le projet** (projet écrit sans Xcode, voir § 10), régénérez-le avec le plan B :
+**Si une future version d'Xcode refusait d'ouvrir le projet**, régénérez-le avec le plan B :
 ```bash
 brew install xcodegen
 mv Amenagement.xcodeproj Amenagement.xcodeproj.bak
@@ -163,19 +178,18 @@ Il doit être **unique** et vous appartenir. Pour le changer, remplacez la valeu
 
 Le nom affiché sous l'icône est « Aménagement » (`INFOPLIST_KEY_CFBundleDisplayName`).
 
-## 7. Configuration du dépôt Git
+## 7. Intégration continue GitHub Actions
 
-Le dossier est déjà initialisé (`git init`, branche `main`), sans commit.
+Le workflow [`.github/workflows/ios.yml`](.github/workflows/ios.yml) tourne sur un Mac GitHub à chaque push sur `main` et à chaque pull request :
+1. sélection de la version stable d'Xcode la plus récente ;
+2. tests du moteur `PlanCore` (`swift test`) ;
+3. tests de l'application sur simulateur iPhone ;
+4. archive Release **non signée** puis IPA `Amenagement-unsigned.ipa`, publié comme artifact avec les journaux de build.
 
-```bash
-cd appAmenagement
-git add .
-git commit -m "Application Aménagement : éditeur de plans 2D"
-# GitHub : créez un dépôt VIDE sur https://github.com/new (sans README), puis :
-git remote add origin https://github.com/<vous>/<depot>.git
-git push -u origin main
-```
-GitLab ou Bitbucket : même procédure avec l'URL du dépôt créé. Le `.gitignore` exclut les dossiers de build et tous les fichiers de signature (`*.p12`, `*.p8`, `*.mobileprovision`…).
+Aucun secret n'est nécessaire. Le `.gitignore` exclut les dossiers de build et tous les fichiers de signature (`*.p12`, `*.p8`, `*.mobileprovision`…).
+
+### Installer l'IPA non signé
+Un IPA non signé ne s'installe pas directement. Pour l'installer sur votre iPhone avec un identifiant Apple gratuit, re-signez-le avec [Sideloadly](https://sideloadly.io) ou [AltStore](https://altstore.io). Avec un compte gratuit, Apple limite la validité à 7 jours. Pour un IPA signé un an, utilisez Codemagic (§ 8) avec un compte Apple Developer.
 
 ## 8. Codemagic
 
@@ -252,17 +266,19 @@ environment:
 
 La barre de sélection permet de pivoter de ±90° ou du pas choisi, dupliquer, verrouiller, modifier et supprimer. L'inspecteur permet de saisir précisément l'angle, les dimensions et la position, et de changer la couleur.
 
-## 10. État de vérification (transparence)
+## 10. État de vérification
 
-Le projet a été développé sur **Linux, sans Xcode**. Voici ce qui a été réellement vérifié :
-- ✅ **PlanCore** : compilé et **66/66 tests réussis** (`swift test`, Swift 6.4.3).
-- ✅ **EditorViewModel, AppStore et persistance de l'app** : compilés sous Linux avec de petits substituts pour le retour haptique UIKit, et **11/11 tests d'application réussis**.
-- ✅ Syntaxe de **tous** les fichiers Swift de l'app validée (`swiftc -parse`) ; `codemagic.yaml` validé par un parseur YAML ; structure du `project.pbxproj` contrôlée (références, accolades) ; `Info.plist` validé.
-- ⚠️ **Les vues SwiftUI et le projet Xcode n'ont pas pu être compilés ici** (SwiftUI et Xcode n'existent pas sous Linux). La première compilation réelle aura lieu dans Codemagic (workflow `ios-ci`). Si elle échoue, transmettez le journal d'erreurs : les corrections sont généralement immédiates.
-- ⚠️ Aucun build Codemagic n'a encore été lancé : il nécessite votre compte et votre dépôt.
+- ✅ **PlanCore** : 66/66 tests réussis (`swift test`, macOS et Linux).
+- ✅ **Application** : compilée avec Xcode 26.6 sans erreur ni avertissement Swift ; 11/11 tests d'application réussis sur simulateur iPhone (GitHub Actions).
+- ✅ **Archive Release** (`generic/platform=iOS`) et IPA non signé produits par la CI.
+- ⚠️ Les workflows **signés** Codemagic (`ios-adhoc`, `ios-release`) n'ont pas encore été exécutés : ils nécessitent un compte Apple Developer configuré (§ 8.3).
 
 ## 11. Évolutions préparées par l'architecture
 - Pièces en L et polygonales : le modèle `Room.outline` et tout le moteur (murs, validation, magnétisme, rendu) les gèrent déjà ; il reste à ajouter l'éditeur de contour.
 - Formes de meubles personnalisées : ajouter un cas à `FurnitureShape` et son emprise dans `PlacedFurniture.footprint`.
 - Plan global du logement : ajouter une position par pièce dans `Project`.
 - Migrations de format : `PlanRepository.migrate(_:from:)`.
+
+## Licence
+
+Distribué sous licence [MIT](LICENSE).
